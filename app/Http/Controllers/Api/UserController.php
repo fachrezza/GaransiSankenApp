@@ -27,6 +27,7 @@ class UserController extends Controller
         $validated = $request->validate([
             'name' => ['required', 'string', 'max:255'],
             'email' => ['required', 'email', 'max:255', 'unique:users,email'],
+            'phone' => ['nullable', 'string', 'max:30'],
             'password' => ['required', 'string', 'min:8'],
             'is_superadmin' => ['sometimes', 'boolean'],
             'roles' => ['sometimes', 'array'],
@@ -36,6 +37,7 @@ class UserController extends Controller
         $user = User::create([
             'name' => $validated['name'],
             'email' => $validated['email'],
+            'phone' => $validated['phone'] ?? null,
             'password' => Hash::make($validated['password']),
             'is_superadmin' => $validated['is_superadmin'] ?? false,
         ]);
@@ -58,13 +60,14 @@ class UserController extends Controller
         $validated = $request->validate([
             'name' => ['sometimes', 'required', 'string', 'max:255'],
             'email' => ['sometimes', 'required', 'email', 'max:255', Rule::unique('users', 'email')->ignore($user->id)],
+            'phone' => ['sometimes', 'nullable', 'string', 'max:30'],
             'password' => ['sometimes', 'nullable', 'string', 'min:8'],
             'is_superadmin' => ['sometimes', 'boolean'],
             'roles' => ['sometimes', 'array'],
             'roles.*' => ['integer', 'exists:roles,id'],
         ]);
 
-        $updates = collect($validated)->only(['name', 'email', 'is_superadmin'])->all();
+        $updates = collect($validated)->only(['name', 'email', 'phone', 'is_superadmin'])->all();
         if (! empty($validated['password'])) {
             $updates['password'] = Hash::make($validated['password']);
         }

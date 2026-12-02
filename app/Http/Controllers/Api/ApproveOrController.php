@@ -3,7 +3,9 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
+use App\Models\User;
 use App\Services\PtDatabaseService;
+use App\Services\WahaService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -11,7 +13,10 @@ use Illuminate\Support\Facades\Schema;
 
 class ApproveOrController extends Controller
 {
-    public function __construct(private PtDatabaseService $ptService) {}
+    public function __construct(
+        private PtDatabaseService $ptService,
+        private WahaService $wahaService
+    ) {}
 
     public function index(Request $request): JsonResponse
     {
@@ -85,6 +90,82 @@ class ApproveOrController extends Controller
         }
 
         $entity = reset($targetPts);
+
+        return response()->json([
+            'success' => true,
+            'message' => 'Berhasil mengambil detail cek kredit OR',
+            'data' => $this->buildCreditSummary($entity, $toko),
+        ]);
+    }
+
+    public function sendDetail(Request $request, string $pt, string $toko): JsonResponse
+    {
+        $targetPts = $this->ptService->resolveTargetPts($request->user(), $pt);
+
+        if ($targetPts === null || empty($targetPts)) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Forbidden: Anda tidak memiliki akses ke database PT tersebut.',
+            ], 403);
+        }
+
+        $validated = $request->validate([
+            'notes' => ['nullable', 'string', 'max:255'],
+            'role_ids' => ['sometimes', 'array'],
+            'role_ids.*' => ['integer', 'exists:roles,id'],
+        ]);
+
+        $entity = reset($targetPts);
+        $summary = $this->buildCreditSummary($entity, $toko);
+        $storeName = DB::connection($entity['connection'])
+            ->table('or130a')
+            ->where('so_nocust', $toko)
+            ->value('so_name') ?? $toko;
+
+        $recipientsQuery = User::query()
+            ->whereNotNull('phone')
+            ->where('phone', '!=', '')
+            ->where(function ($q) {
+                $q->where('is_superadmin', true)->orWhereHas('roles');
+            });
+
+        if (! empty($validated['role_ids'])) {
+            $roleIds = $validated['role_ids'];
+            $recipientsQuery->whereHas('roles', fn ($q) => $q->whereIn('roles.id', $roleIds));
+        }
+
+        $recipients = $recipientsQuery->get();
+        $message = $this->formatWahaDetailMessage($summary, $storeName, $validated['notes'] ?? null);
+
+        $results = [];
+        $sentCount = 0;
+        $failedCount = 0;
+
+        foreach ($recipients as $recipient) {
+            $sent = $this->wahaService->sendText($recipient->phone, $message);
+            $sent ? $sentCount++ : $failedCount++;
+
+            $results[] = [
+                'user_id' => $recipient->id,
+                'name' => $recipient->name,
+                'phone' => $recipient->phone,
+                'sent' => $sent,
+            ];
+        }
+
+        return response()->json([
+            'success' => true,
+            'message' => "Detail OR dikirim ke {$sentCount} penerima WA",
+            'data' => [
+                'sent_count' => $sentCount,
+                'failed_count' => $failedCount,
+                'recipients' => $results,
+            ],
+        ]);
+    }
+
+    private function buildCreditSummary(array $entity, string $toko): array
+    {
         $db = DB::connection($entity['connection']);
 
         $pendingOrAmount = (int) $db->table('or130a')
@@ -95,7 +176,6 @@ class ApproveOrController extends Controller
             ->where('so_dtso', '>=', '2021-01-01')
             ->sum('so_harga');
 
-        // Step 2: Check ar010a (if exists in PT DB) for store & group code (mp_custno) + credit limit (mp_t_cost)
         $hasAr010a = Schema::connection($entity['connection'])->hasTable('ar010a');
         $customer = $hasAr010a
             ? $db->table('ar010a')->select('mp_nocust', 'mp_custno', 'mp_t_cost')->where('mp_nocust', $toko)->first()
@@ -112,7 +192,6 @@ class ApproveOrController extends Controller
             $relatedStores = [$toko];
         }
 
-        // Step 4: Calculate belum jadi faktur (sa131a) & piutang faktur (ar020a) across PT databases
         $totalDoDebt = 0;
         $totalArDebt = 0;
         $debtByPt = [];
@@ -155,24 +234,43 @@ class ApproveOrController extends Controller
 
         $totalDebt = $totalDoDebt + $totalArDebt;
 
-        return response()->json([
-            'success' => true,
-            'message' => 'Berhasil mengambil detail cek kredit OR',
-            'data' => [
-                'pt_code' => $entity['code'],
-                'pt_name' => $entity['name'],
-                'toko' => $toko,
-                'group_code' => $groupCode,
-                'related_stores' => $relatedStores,
-                'limit' => $limit,
-                'nilai_or' => $pendingOrAmount,
-                'belum_jadi_faktur' => $totalDoDebt,
-                'piutang_faktur' => $totalArDebt,
-                'total_hutang' => $totalDebt,
-                'debt_by_pt' => $debtByPt,
-                'is_over_limit' => $limit > 0 && ($totalDebt + $pendingOrAmount) > $limit,
-            ],
-        ]);
+        return [
+            'pt_code' => $entity['code'],
+            'pt_name' => $entity['name'],
+            'toko' => $toko,
+            'group_code' => $groupCode,
+            'related_stores' => $relatedStores,
+            'limit' => $limit,
+            'nilai_or' => $pendingOrAmount,
+            'belum_jadi_faktur' => $totalDoDebt,
+            'piutang_faktur' => $totalArDebt,
+            'total_hutang' => $totalDebt,
+            'debt_by_pt' => $debtByPt,
+            'is_over_limit' => $limit > 0 && ($totalDebt + $pendingOrAmount) > $limit,
+        ];
+    }
+
+    private function formatWahaDetailMessage(array $summary, string $storeName, ?string $notes): string
+    {
+        $fmt = fn (int $n) => 'Rp '.number_format($n, 0, ',', '.');
+        $statusLimit = $summary['is_over_limit'] ? 'OVER LIMIT' : 'AMAN';
+
+        $lines = [
+            "*Detail Pengajuan OR ({$summary['pt_code']})*",
+            "Toko: {$storeName} ({$summary['toko']})",
+            'Nilai OR: '.$fmt($summary['nilai_or']),
+            'Belum Jadi Faktur: '.$fmt($summary['belum_jadi_faktur']),
+            'Piutang Faktur: '.$fmt($summary['piutang_faktur']),
+            'Total Hutang: '.$fmt($summary['total_hutang']),
+            'Limit Kredit: '.$fmt($summary['limit']),
+            "Status Limit: {$statusLimit}",
+        ];
+
+        if (! empty($notes)) {
+            $lines[] = "Catatan: {$notes}";
+        }
+
+        return implode("\n", $lines);
     }
 
     public function approve(Request $request, string $pt, string $toko): JsonResponse

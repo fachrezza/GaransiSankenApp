@@ -8,6 +8,7 @@ use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Schema;
 use Laravel\Sanctum\Sanctum;
 use Tests\TestCase;
@@ -259,5 +260,39 @@ class MultiPtApiTest extends TestCase
         $this->getJson('/api/reports/activities')
             ->assertOk()
             ->assertJsonPath('data.performance.total_stock', 10);
+    }
+
+    public function test_send_detail_triggers_waha_to_users_with_roles_and_phone(): void
+    {
+        Http::fake([
+            '*/api/sendText' => Http::response(['id' => 'msg-1'], 200),
+        ]);
+
+        $role = Role::create(['name' => 'bos']);
+        $boss = User::factory()->create(['phone' => '081234567890', 'is_superadmin' => false]);
+        $boss->roles()->attach($role->id);
+
+        $noPhoneUser = User::factory()->create(['phone' => null, 'is_superadmin' => false]);
+        $noPhoneUser->roles()->attach($role->id);
+
+        $permIak = Permission::create(['name' => 'view-db-iak']);
+        $adminRole = Role::create(['name' => 'admin']);
+        $adminRole->permissions()->attach($permIak->id);
+
+        $admin = User::factory()->create(['phone' => null, 'is_superadmin' => false]);
+        $admin->roles()->attach($adminRole->id);
+
+        Sanctum::actingAs($admin);
+
+        $this->postJson('/api/approve-or/IAK/1DIM02/send-detail', ['notes' => 'Mohon dicek'])
+            ->assertOk()
+            ->assertJsonPath('data.sent_count', 1)
+            ->assertJsonPath('data.failed_count', 0);
+
+        Http::assertSent(function ($request) {
+            return $request['chatId'] === '6281234567890@c.us'
+                && str_contains($request['text'], '1DIM02')
+                && str_contains($request['text'], 'Mohon dicek');
+        });
     }
 }

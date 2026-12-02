@@ -23,6 +23,7 @@ Route::middleware('auth:sanctum')->group(function () {
 
     Route::get('/approve-or', [ApproveOrController::class, 'index']);
     Route::get('/approve-or/{pt}/{toko}', [ApproveOrController::class, 'show']);
+    Route::post('/approve-or/{pt}/{toko}/send-detail', [ApproveOrController::class, 'sendDetail']);
     Route::post('/approve-or/{pt}/{toko}/approve', [ApproveOrController::class, 'approve'])
         ->middleware('permission:approve-or');
     Route::post('/approve-or/{pt}/{toko}/reject', [ApproveOrController::class, 'reject'])
