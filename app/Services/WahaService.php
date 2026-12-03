@@ -36,20 +36,20 @@ class WahaService
 
         try {
             if ($withDelay && ! app()->runningUnitTests()) {
-                $this->client()->post("{$baseUrl}/api/startTyping", [
+                $this->client(3)->post("{$baseUrl}/api/startTyping", [
                     'session' => $session,
                     'chatId' => $chatId,
                 ]);
 
                 usleep(random_int(2_000_000, 5_000_000));
 
-                $this->client()->post("{$baseUrl}/api/stopTyping", [
+                $this->client(3)->post("{$baseUrl}/api/stopTyping", [
                     'session' => $session,
                     'chatId' => $chatId,
                 ]);
             }
 
-            $response = $this->client()->post("{$baseUrl}/api/sendText", [
+            $response = $this->client(10)->post("{$baseUrl}/api/sendText", [
                 'session' => $session,
                 'chatId' => $chatId,
                 'text' => $text,
@@ -70,9 +70,9 @@ class WahaService
         }
     }
 
-    private function client(): PendingRequest
+    private function client(int $timeout = 10): PendingRequest
     {
-        $client = Http::timeout(15)->acceptJson();
+        $client = Http::timeout($timeout)->acceptJson();
         $apiKey = config('services.waha.api_key');
 
         if (! empty($apiKey)) {

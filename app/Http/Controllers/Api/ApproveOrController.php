@@ -36,17 +36,11 @@ class ApproveOrController extends Controller
         $today = now()->toDateString();
 
         $items = $this->ptService->queryUnion($targetPts, function ($db) use ($search, $today) {
-            $detailCounts = $db->table('or131a')
-                ->selectRaw('so_noso as mynoso, COUNT(so_noso) as mycnt')
-                ->groupBy('so_noso');
-
-            return $db->table('or130a as a')
-                ->joinSub($detailCounts, 'b', fn ($join) => $join->on('a.so_noso', '=', 'b.mynoso'))
+            $rows = $db->table('or130a as a')
                 ->leftJoin('tb_cab as c', DB::raw('SUBSTR(a.so_nocust, 1, 1)'), '=', 'c.kd_cab')
                 ->where('a.so_hdate', '<=', $today)
                 ->whereRaw("COALESCE(a.so_cekstat, '') = ''")
                 ->where('a.so_status', '@')
-                ->where('b.mycnt', '>', 0)
                 ->where('a.so_dtso', '>=', '2021-01-01')
                 ->when($search, function ($q) use ($search) {
                     $q->where(function ($sub) use ($search) {
@@ -56,9 +50,34 @@ class ApproveOrController extends Controller
                             ->orWhere('c.nm_cab', 'like', "%{$search}%");
                     });
                 })
-                ->groupBy('a.so_nocust', 'a.so_name', 'a.so_kota', 'c.nm_cab')
-                ->selectRaw('a.so_kota as jns, c.nm_cab as cabang, a.so_nocust as toko, a.so_name as nm_toko, SUM(a.so_harga) as harga')
+                ->selectRaw('a.so_noso, a.so_kota as jns, c.nm_cab as cabang, a.so_nocust as toko, a.so_name as nm_toko, a.so_harga')
                 ->get();
+
+            if ($rows->isEmpty()) {
+                return collect();
+            }
+
+            $validNoso = $db->table('or131a')
+                ->whereIn('so_noso', $rows->pluck('so_noso')->unique()->all())
+                ->distinct()
+                ->pluck('so_noso')
+                ->flip();
+
+            return $rows
+                ->filter(fn ($row) => $validNoso->has($row->so_noso))
+                ->groupBy('toko')
+                ->map(function ($group) {
+                    $first = $group->first();
+
+                    return (object) [
+                        'jns' => $first->jns,
+                        'cabang' => $first->cabang,
+                        'toko' => $first->toko,
+                        'nm_toko' => $first->nm_toko,
+                        'harga' => (int) $group->sum('so_harga'),
+                    ];
+                })
+                ->values();
         });
 
         return response()->json([
