@@ -151,14 +151,15 @@ class ApproveOrController extends Controller
 
         foreach ($recipients as $recipient) {
             $message = $this->formatWahaDetailMessage($summary, $storeName, $recipient->name, $validated['notes'] ?? null);
-            $sent = $this->wahaService->sendText($recipient->phone, $message);
-            $sent ? $sentCount++ : $failedCount++;
+            $result = $this->wahaService->sendText($recipient->phone, $message);
+            $result['sent'] ? $sentCount++ : $failedCount++;
 
             $results[] = [
                 'user_id' => $recipient->id,
                 'name' => $recipient->name,
                 'phone' => $recipient->phone,
-                'sent' => $sent,
+                'sent' => $result['sent'],
+                'error' => $result['error'],
             ];
         }
 

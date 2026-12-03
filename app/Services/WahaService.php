@@ -4,6 +4,8 @@ namespace App\Services;
 
 use Illuminate\Http\Client\PendingRequest;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Log;
+use Throwable;
 
 class WahaService
 {
@@ -18,38 +20,54 @@ class WahaService
         return "{$digits}@c.us";
     }
 
-    public function sendText(string $phone, string $text, bool $withDelay = true): bool
+    /**
+     * @return array{sent: bool, error: ?string}
+     */
+    public function sendText(string $phone, string $text, bool $withDelay = true): array
     {
         $baseUrl = rtrim((string) config('services.waha.base_url'), '/');
         $session = config('services.waha.session', 'default');
 
         if ($baseUrl === '' || trim($phone) === '') {
-            return false;
+            return ['sent' => false, 'error' => 'WAHA_BASE_URL atau nomor tujuan kosong'];
         }
 
         $chatId = $this->normalizeChatId($phone);
 
-        if ($withDelay && ! app()->runningUnitTests()) {
-            $this->client()->post("{$baseUrl}/api/startTyping", [
+        try {
+            if ($withDelay && ! app()->runningUnitTests()) {
+                $this->client()->post("{$baseUrl}/api/startTyping", [
+                    'session' => $session,
+                    'chatId' => $chatId,
+                ]);
+
+                usleep(random_int(2_000_000, 5_000_000));
+
+                $this->client()->post("{$baseUrl}/api/stopTyping", [
+                    'session' => $session,
+                    'chatId' => $chatId,
+                ]);
+            }
+
+            $response = $this->client()->post("{$baseUrl}/api/sendText", [
                 'session' => $session,
                 'chatId' => $chatId,
+                'text' => $text,
             ]);
 
-            usleep(random_int(2_000_000, 5_000_000));
+            if ($response->successful()) {
+                return ['sent' => true, 'error' => null];
+            }
 
-            $this->client()->post("{$baseUrl}/api/stopTyping", [
-                'session' => $session,
-                'chatId' => $chatId,
-            ]);
+            $error = "HTTP {$response->status()}: ".substr($response->body(), 0, 200);
+            Log::warning('WAHA sendText failed', ['chatId' => $chatId, 'error' => $error]);
+
+            return ['sent' => false, 'error' => $error];
+        } catch (Throwable $e) {
+            Log::warning('WAHA sendText exception', ['chatId' => $chatId, 'error' => $e->getMessage()]);
+
+            return ['sent' => false, 'error' => $e->getMessage()];
         }
-
-        $response = $this->client()->post("{$baseUrl}/api/sendText", [
-            'session' => $session,
-            'chatId' => $chatId,
-            'text' => $text,
-        ]);
-
-        return $response->successful();
     }
 
     private function client(): PendingRequest
