@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Models\User;
 use App\Services\PtDatabaseService;
 use App\Services\WahaService;
+use Carbon\Carbon;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
@@ -182,6 +183,10 @@ class ApproveOrController extends Controller
             ];
         }
 
+        if ($sentCount > 0) {
+            Cache::forever($this->sentDetailFlagKey($entity['code'], $toko), true);
+        }
+
         return response()->json([
             'success' => true,
             'message' => "Detail OR dikirim ke {$sentCount} penerima WA",
@@ -196,10 +201,11 @@ class ApproveOrController extends Controller
     private function buildCreditSummary(array $entity, string $toko): array
     {
         $db = DB::connection($entity['connection']);
+        $today = Carbon::today();
 
         $pendingOrAmount = (int) $db->table('or130a')
             ->where('so_nocust', $toko)
-            ->where('so_hdate', '<=', now()->toDateString())
+            ->where('so_hdate', '<=', $today->toDateString())
             ->whereRaw("COALESCE(so_cekstat, '') = ''")
             ->where('so_status', '@')
             ->where('so_dtso', '>=', '2021-01-01')
@@ -223,6 +229,9 @@ class ApproveOrController extends Controller
 
         $totalDoDebt = 0;
         $totalArDebt = 0;
+        $ovdLt50 = 0;
+        $ovd5070 = 0;
+        $ovdGt70 = 0;
         $debtByPt = [];
 
         foreach (PtDatabaseService::ENTITIES as $ptCode => $ptInfo) {
@@ -244,12 +253,31 @@ class ApproveOrController extends Controller
                 ->selectRaw("COALESCE(SUM(CASE WHEN do_status = '@' AND COALESCE(do_nofak, '') = '' AND do_qty != 0 THEN do_harga WHEN COALESCE(do_status, '') = '' THEN do_harga ELSE 0 END), 0) as hutang")
                 ->value('hutang');
 
-            $arDebt = (int) $ptDb->table('ar020a')
+            $arRows = $ptDb->table('ar020a')
                 ->where('fa_grfak', 'FT')
                 ->where('fa_status', '@')
                 ->whereIn('fa_nocust', $ptStores)
-                ->selectRaw('COALESCE(SUM(fa_harga - fa_hgkas), 0) as hutang')
-                ->value('hutang');
+                ->selectRaw('fa_dtdue, (fa_harga - fa_hgkas) as sisa')
+                ->get();
+
+            $arDebt = 0;
+            foreach ($arRows as $arRow) {
+                $sisa = (int) $arRow->sisa;
+                $arDebt += $sisa;
+
+                if ($sisa <= 0 || empty($arRow->fa_dtdue)) {
+                    continue;
+                }
+
+                $daysOverdue = (int) Carbon::parse($arRow->fa_dtdue)->diffInDays($today, false);
+                if ($daysOverdue > 70) {
+                    $ovdGt70 += $sisa;
+                } elseif ($daysOverdue >= 50) {
+                    $ovd5070 += $sisa;
+                } elseif ($daysOverdue > 0) {
+                    $ovdLt50 += $sisa;
+                }
+            }
 
             $ptTotal = $doDebt + $arDebt;
             $debtByPt[$ptCode] = [
@@ -274,8 +302,15 @@ class ApproveOrController extends Controller
             'belum_jadi_faktur' => $totalDoDebt,
             'piutang_faktur' => $totalArDebt,
             'total_hutang' => $totalDebt,
+            'ovd_lt_50' => $ovdLt50,
+            'ovd_50_70' => $ovd5070,
+            'ovd_gt_70' => $ovdGt70,
+            // shortcut: giro titip tables are not yet mapped; defaults to 0 until giro table schema is provided
+            'giro_lt_50' => 0,
+            'giro_gt_50' => 0,
             'debt_by_pt' => $debtByPt,
-            'is_over_limit' => $limit > 0 && ($totalDebt + $pendingOrAmount) > $limit,
+            'is_over_limit' => ($totalDebt + $pendingOrAmount) > $limit,
+            'has_sent_detail' => (bool) Cache::get($this->sentDetailFlagKey($entity['code'], $toko), false),
         ];
     }
 
@@ -291,6 +326,9 @@ class ApproveOrController extends Controller
             'Belum Jadi Faktur: '.$fmt($summary['belum_jadi_faktur']),
             'Piutang Faktur: '.$fmt($summary['piutang_faktur']),
             'Total Hutang: '.$fmt($summary['total_hutang']),
+            'OVD < 50: '.$fmt($summary['ovd_lt_50']),
+            'OVD 50-70: '.$fmt($summary['ovd_50_70']),
+            'OVD > 70: '.$fmt($summary['ovd_gt_70']),
             'Limit Kredit: '.$fmt($summary['limit']),
             "Status Limit: {$statusLimit}",
             'Waktu: '.now()->format('d/m/Y H:i'),
@@ -301,6 +339,11 @@ class ApproveOrController extends Controller
         }
 
         return implode("\n", $lines);
+    }
+
+    private function sentDetailFlagKey(string $ptCode, string $toko): string
+    {
+        return "waha_sent_detail_flag:{$ptCode}:{$toko}";
     }
 
     public function approve(Request $request, string $pt, string $toko): JsonResponse
@@ -359,6 +402,7 @@ class ApproveOrController extends Controller
             $updateData['so_ket1'] = $validated['notes'];
         }
         $affected = $pendingQuery->update($updateData);
+        Cache::forget($this->sentDetailFlagKey($entity['code'], $toko));
 
         $actionLabel = $cekStat === 'Y' ? 'Approve OR' : 'Reject OR';
         $db->table('activity_logs')->insert([

@@ -80,6 +80,7 @@ class MultiPtApiTest extends TestCase
                 $table->string('fa_grfak', 10);
                 $table->string('fa_nocust');
                 $table->string('fa_status', 5)->default('@');
+                $table->date('fa_dtdue')->nullable();
                 $table->unsignedBigInteger('fa_harga')->default(0);
                 $table->unsignedBigInteger('fa_hgkas')->default(0);
                 $table->timestamps();
@@ -156,6 +157,7 @@ class MultiPtApiTest extends TestCase
             'fa_grfak' => 'FT',
             'fa_nocust' => '1DIM02',
             'fa_status' => '@',
+            'fa_dtdue' => now()->subDays(80)->toDateString(),
             'fa_harga' => 10000000,
             'fa_hgkas' => 2000000,
         ]);
@@ -190,13 +192,17 @@ class MultiPtApiTest extends TestCase
             ->assertJsonPath('data.items.0.toko', '1DIM02')
             ->assertJsonPath('data.items.0.harga', 10000000);
 
-        // Credit check: 5jt (belum jadi faktur / IAK DO) + 8jt (piutang faktur / SAM AR) = 13jt, + 10jt OR > 20jt limit
+        // Credit check: 5jt (belum jadi faktur / IAK DO) + 8jt (piutang faktur >70d / SAM AR) = 13jt, + 10jt OR > 20jt limit
         $this->getJson('/api/approve-or/IAK/1DIM02')
             ->assertOk()
             ->assertJsonPath('data.group_code', '1DIM01')
             ->assertJsonPath('data.limit', 20000000)
             ->assertJsonPath('data.belum_jadi_faktur', 5000000)
             ->assertJsonPath('data.piutang_faktur', 8000000)
+            ->assertJsonPath('data.ovd_gt_70', 8000000)
+            ->assertJsonPath('data.ovd_lt_50', 0)
+            ->assertJsonPath('data.ovd_50_70', 0)
+            ->assertJsonPath('data.has_sent_detail', false)
             ->assertJsonPath('data.total_hutang', 13000000)
             ->assertJsonPath('data.nilai_or', 10000000)
             ->assertJsonPath('data.is_over_limit', true);
@@ -292,8 +298,14 @@ class MultiPtApiTest extends TestCase
         Http::assertSent(function ($request) {
             return $request['chatId'] === '6281234567890@c.us'
                 && str_contains($request['text'], '1DIM02')
+                && str_contains($request['text'], 'OVD > 70')
                 && str_contains($request['text'], 'Mohon dicek');
         });
+
+        // has_sent_detail is now true
+        $this->getJson('/api/approve-or/IAK/1DIM02')
+            ->assertOk()
+            ->assertJsonPath('data.has_sent_detail', true);
 
         // Second immediate call within 60s hits anti-spam cooldown (429)
         $this->postJson('/api/approve-or/IAK/1DIM02/send-detail')
