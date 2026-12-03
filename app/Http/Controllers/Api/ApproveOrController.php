@@ -8,6 +8,7 @@ use App\Services\PtDatabaseService;
 use App\Services\WahaService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 
@@ -116,6 +117,14 @@ class ApproveOrController extends Controller
         ]);
 
         $entity = reset($targetPts);
+        $cooldownKey = "waha_send_detail:{$entity['code']}:{$toko}";
+        if (! Cache::add($cooldownKey, true, now()->addSeconds(60))) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Detail OR baru saja dikirim. Tunggu 1 menit sebelum mengirim ulang.',
+            ], 429);
+        }
+
         $summary = $this->buildCreditSummary($entity, $toko);
         $storeName = DB::connection($entity['connection'])
             ->table('or130a')
@@ -135,13 +144,13 @@ class ApproveOrController extends Controller
         }
 
         $recipients = $recipientsQuery->get();
-        $message = $this->formatWahaDetailMessage($summary, $storeName, $validated['notes'] ?? null);
 
         $results = [];
         $sentCount = 0;
         $failedCount = 0;
 
         foreach ($recipients as $recipient) {
+            $message = $this->formatWahaDetailMessage($summary, $storeName, $recipient->name, $validated['notes'] ?? null);
             $sent = $this->wahaService->sendText($recipient->phone, $message);
             $sent ? $sentCount++ : $failedCount++;
 
@@ -250,13 +259,13 @@ class ApproveOrController extends Controller
         ];
     }
 
-    private function formatWahaDetailMessage(array $summary, string $storeName, ?string $notes): string
+    private function formatWahaDetailMessage(array $summary, string $storeName, string $recipientName, ?string $notes): string
     {
         $fmt = fn (int $n) => 'Rp '.number_format($n, 0, ',', '.');
         $statusLimit = $summary['is_over_limit'] ? 'OVER LIMIT' : 'AMAN';
 
         $lines = [
-            "*Detail Pengajuan OR ({$summary['pt_code']})*",
+            "Halo *{$recipientName}*, berikut detail pengajuan OR ({$summary['pt_code']}):",
             "Toko: {$storeName} ({$summary['toko']})",
             'Nilai OR: '.$fmt($summary['nilai_or']),
             'Belum Jadi Faktur: '.$fmt($summary['belum_jadi_faktur']),
@@ -264,6 +273,7 @@ class ApproveOrController extends Controller
             'Total Hutang: '.$fmt($summary['total_hutang']),
             'Limit Kredit: '.$fmt($summary['limit']),
             "Status Limit: {$statusLimit}",
+            'Waktu: '.now()->format('d/m/Y H:i'),
         ];
 
         if (! empty($notes)) {

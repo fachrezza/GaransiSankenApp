@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use Illuminate\Http\Client\PendingRequest;
 use Illuminate\Support\Facades\Http;
 
 class WahaService
@@ -17,27 +18,49 @@ class WahaService
         return "{$digits}@c.us";
     }
 
-    public function sendText(string $phone, string $text): bool
+    public function sendText(string $phone, string $text, bool $withDelay = true): bool
     {
         $baseUrl = rtrim((string) config('services.waha.base_url'), '/');
-        $apiKey = config('services.waha.api_key');
         $session = config('services.waha.session', 'default');
 
         if ($baseUrl === '' || trim($phone) === '') {
             return false;
         }
 
-        $client = Http::timeout(10)->acceptJson();
-        if (! empty($apiKey)) {
-            $client = $client->withHeaders(['X-Api-Key' => $apiKey]);
+        $chatId = $this->normalizeChatId($phone);
+
+        if ($withDelay && ! app()->runningUnitTests()) {
+            $this->client()->post("{$baseUrl}/api/startTyping", [
+                'session' => $session,
+                'chatId' => $chatId,
+            ]);
+
+            usleep(random_int(2_000_000, 5_000_000));
+
+            $this->client()->post("{$baseUrl}/api/stopTyping", [
+                'session' => $session,
+                'chatId' => $chatId,
+            ]);
         }
 
-        $response = $client->post("{$baseUrl}/api/sendText", [
+        $response = $this->client()->post("{$baseUrl}/api/sendText", [
             'session' => $session,
-            'chatId' => $this->normalizeChatId($phone),
+            'chatId' => $chatId,
             'text' => $text,
         ]);
 
         return $response->successful();
+    }
+
+    private function client(): PendingRequest
+    {
+        $client = Http::timeout(15)->acceptJson();
+        $apiKey = config('services.waha.api_key');
+
+        if (! empty($apiKey)) {
+            $client = $client->withHeaders(['X-Api-Key' => $apiKey]);
+        }
+
+        return $client;
     }
 }

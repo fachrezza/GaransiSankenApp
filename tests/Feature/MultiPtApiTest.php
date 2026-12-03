@@ -294,5 +294,10 @@ class MultiPtApiTest extends TestCase
                 && str_contains($request['text'], '1DIM02')
                 && str_contains($request['text'], 'Mohon dicek');
         });
+
+        // Second immediate call within 60s hits anti-spam cooldown (429)
+        $this->postJson('/api/approve-or/IAK/1DIM02/send-detail')
+            ->assertStatus(429)
+            ->assertJson(['success' => false]);
     }
 }

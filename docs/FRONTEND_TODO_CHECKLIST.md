@@ -53,10 +53,9 @@ Dokumen ini merangkum seluruh hal yang perlu **diubah** dan **ditambahkan** di a
     - `piutang_faktur` (Sisa tagihan faktur belum lunas lintas PT)
     - `total_hutang` (Total gabungan hutang, plus rincian per PT dari `debt_by_pt` jika perlu)
     - Banner peringatan merah jika `is_over_limit === true`
-  - **Tombol Aksi (`Approve OR` & `Reject`):**
-    - Tampilkan **hanya jika** `can('approve-or')`.
-    - `Approve OR` → `POST /api/approve-or/{pt_code}/{toko}/approve` (opsional body `{"notes": "..."}`).
-    - `Reject` → `POST /api/approve-or/{pt_code}/{toko}/reject`.
+  - **Tombol Aksi (`Approve OR` & `Detail` / Kirim WA):**
+    - `Approve OR` (tampilkan hanya jika `can('approve-or')`) → `POST /api/approve-or/{pt_code}/{toko}/approve` (opsional body `{"notes": "..."}`).
+    - **`Detail` (pengganti tombol Reject)** → `POST /api/approve-or/{pt_code}/{toko}/send-detail` (opsional body `{"notes": "...", "role_ids": [1, 2]}`; jika kosong mengirim ke semua user yang memiliki role dan nomor WA). Tampilkan toast/alert dari `data.sent_count` dan `data.failed_count`.
   - **Contoh Response Asli `GET /api/approve-or/IAK/1DIM02`:**
     ```json
     {
@@ -110,10 +109,14 @@ Dokumen ini merangkum seluruh hal yang perlu **diubah** dan **ditambahkan** di a
 ### C. User Management
 - **Endpoint:** `GET /api/users`, `POST /api/users`, `PUT /api/users/{id}`, `DELETE /api/users/{id}`, `POST /api/users/{id}/roles`
 - **Fitur UI:**
-  - Tabel/daftar user beserta badge role masing-masing.
-  - Form tambah & edit user (`name`, `email`, `password`, toggle `is_superadmin`, multi-select `roles` dari `GET /api/roles`).
+  - Tabel/daftar user beserta nomor WhatsApp (`phone`) dan badge role masing-masing.
+  - Form tambah & edit user (`name`, `email`, **`phone`** untuk nomor WA, `password`, toggle `is_superadmin`, multi-select `roles` dari `GET /api/roles`).
   - Tombol hapus user (disable untuk akun milik user yang sedang login).
 
 ### D. CMS Slide Banner
 - **Endpoint:** `GET /api/banners`, `POST /api/banners`, `PUT /api/banners/{id}`, `DELETE /api/banners/{id}`
 - **Field Form:** `badge_text`, `title`, `subtitle`, `image_url`, `is_active`, `sort_order`.
+
+
+UPDATE users SET phone = '085213840489' WHERE email = 'Andi@gmail.com';
+UPDATE users SET phone = '085876403901' WHERE email = 'rendy@gmail.com';
