@@ -348,7 +348,159 @@ class ApproveOrController extends Controller
 
     public function approve(Request $request, string $pt, string $toko): JsonResponse
     {
-        return $this->updateStatus($request, $pt, $toko, 'Y');
+        $targetPts = $this->ptService->resolveTargetPts($request->user(), $pt);
+
+        if ($targetPts === null || empty($targetPts)) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Forbidden: Anda tidak memiliki akses ke database PT tersebut.',
+            ], 403);
+        }
+
+        $validated = $request->validate([
+            'so_noso' => ['required', 'array', 'min:1'],
+            'so_noso.*' => ['required', 'string', 'max:55'],
+            'notes' => ['nullable', 'string', 'max:255'],
+            'cabang' => ['nullable', 'string', 'max:20'],
+        ]);
+
+        $selectedNoSo = array_values(array_unique(array_filter(
+            array_map('trim', $validated['so_noso']),
+            fn (string $noSo) => $noSo !== ''
+        )));
+
+        if (empty($selectedNoSo)) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Daftar nomor OR (so_noso) tidak boleh kosong.',
+            ], 422);
+        }
+
+        $entity = reset($targetPts);
+        $db = DB::connection($entity['connection']);
+        $now = now();
+        $today = $now->toDateString();
+        $currentTime = $now->toTimeString();
+
+        try {
+            $db->beginTransaction();
+
+            $pendingRows = $db->table('or130a')
+                ->where('so_nocust', $toko)
+                ->whereIn('so_noso', $selectedNoSo)
+                ->where('so_hdate', '<=', $today)
+                ->whereRaw("COALESCE(so_cekstat, '') = ''")
+                ->where('so_status', '@')
+                ->where('so_dtso', '>=', '2021-01-01')
+                ->lockForUpdate()
+                ->get(['so_noso', 'so_name', 'so_harga']);
+
+            if ($pendingRows->isEmpty()) {
+                $db->rollBack();
+
+                return response()->json([
+                    'success' => false,
+                    'message' => 'Tidak ada OR pending yang sesuai dengan nomor OR yang dipilih.',
+                ], 404);
+            }
+
+            $matchedNoSo = $pendingRows->pluck('so_noso')->all();
+            $totalNominal = (int) $pendingRows->sum('so_harga');
+            $firstRecord = $pendingRows->first();
+
+            // Step A: Update status header OR (or130a)
+            $updateData = [
+                'so_cekstat' => '@',
+                'so_appdate' => $today,
+                'so_apptime' => $currentTime,
+                'so_ket3' => 'MOBILE',
+                'so_huser' => $request->user()->name,
+            ];
+            if (! empty($validated['notes'])) {
+                $updateData['so_ket1'] = $validated['notes'];
+            }
+
+            $affected = $db->table('or130a')
+                ->where('so_nocust', $toko)
+                ->whereIn('so_noso', $matchedNoSo)
+                ->whereRaw("COALESCE(so_cekstat, '') = ''")
+                ->update($updateData);
+
+            // Resolve customer induk (KdToko) and cabang dynamically
+            $kdToko = $db->table('ar010a')
+                ->where('mp_nocust', $toko)
+                ->value('mp_custno');
+            $kdToko = ! empty($kdToko) ? trim((string) $kdToko) : $toko;
+
+            $cabang = $validated['cabang']
+                ?? $db->table('tb_cab')->where('kd_cab', substr($toko, 0, 1))->value('nm_cab')
+                ?? '';
+
+            $apUser = substr((string) ($request->user()->username ?? $request->user()->name ?? ''), 0, 25);
+            $note = substr("{$kdToko} || {$kdToko} || " . implode(', ', $matchedNoSo) . " = {$totalNominal}", 0, 500);
+
+            // Step B: Insert history approval limit (applimit)
+            $db->table('applimit')->insert([
+                'Cabang' => substr((string) $cabang, 0, 20),
+                'KdToko' => substr($kdToko, 0, 20),
+                'Note' => $note,
+                'HUser' => 'APP',
+                'HDate' => $today,
+                'APUser' => $apUser,
+                'APDate' => $today,
+                'APTime' => $currentTime,
+                'Status' => '1',
+                'Akses' => '1',
+                'Nominal' => $totalNominal,
+            ]);
+
+            // Step C: Master Induk (ar010a) — tidak ada update khusus di codebase, dibiarkan agar tidak bentrok dengan Step D.
+            // Step D: Reset hutang dan faktur seluruh customer anak yang berinduk ke KdToko
+            $updatedChildren = $db->table('ar010a')
+                ->where('mp_nocust', '!=', $kdToko)
+                ->where('mp_custno', $kdToko)
+                ->update([
+                    'mp_hutang' => 0,
+                    'mp_faktur' => '',
+                ]);
+
+            $db->table('activity_logs')->insert([
+                'type' => 'or_approved',
+                'title' => "Approve OR {$toko}",
+                'description' => "{$firstRecord->so_name} ({$affected} SO) - Rp " . number_format($totalNominal, 0, ',', '.'),
+                'occurred_at' => $now,
+                'created_at' => $now,
+                'updated_at' => $now,
+            ]);
+
+            $db->commit();
+        } catch (\Throwable $e) {
+            if ($db->transactionLevel() > 0) {
+                $db->rollBack();
+            }
+
+            return response()->json([
+                'success' => false,
+                'message' => 'Gagal memproses approval OR: ' . $e->getMessage(),
+            ], 500);
+        }
+
+        Cache::forget($this->sentDetailFlagKey($entity['code'], $toko));
+
+        return response()->json([
+            'success' => true,
+            'message' => 'OR toko berhasil di-approve',
+            'data' => [
+                'pt_code' => $entity['code'],
+                'toko' => $toko,
+                'kd_toko' => $kdToko,
+                'status' => '@',
+                'so_noso' => $matchedNoSo,
+                'updated_count' => $affected,
+                'updated_children_count' => $updatedChildren,
+                'total_amount' => $totalNominal,
+            ],
+        ]);
     }
 
     public function reject(Request $request, string $pt, string $toko): JsonResponse
