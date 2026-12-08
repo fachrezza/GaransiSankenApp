@@ -8,6 +8,8 @@ use App\Services\PtDatabaseService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Schema;
 
 class DashboardController extends Controller
 {
@@ -21,17 +23,25 @@ class DashboardController extends Controller
         $totalOmset = 0;
         $pendingOrCount = 0;
 
-        foreach ($allowedPts as $pt) {
-            $stats = DB::connection($pt['connection'])
-                ->table('or130a')
-                ->where('so_status', '@')
-                ->where('so_dtso', '>=', '2021-01-01')
-                ->selectRaw("COALESCE(SUM(CASE WHEN so_cekstat = 'Y' THEN so_harga ELSE 0 END), 0) as total_omset")
-                ->selectRaw("COUNT(DISTINCT CASE WHEN COALESCE(so_cekstat, '') = '' THEN so_nocust END) as pending_count")
-                ->first();
+        foreach ($allowedPts as $code => $pt) {
+            try {
+                if (! Schema::connection($pt['connection'])->hasTable('or130a')) {
+                    continue;
+                }
 
-            $totalOmset += (int) ($stats->total_omset ?? 0);
-            $pendingOrCount += (int) ($stats->pending_count ?? 0);
+                $stats = DB::connection($pt['connection'])
+                    ->table('or130a')
+                    ->where('so_status', '@')
+                    ->where('so_dtso', '>=', '2021-01-01')
+                    ->selectRaw("COALESCE(SUM(CASE WHEN so_cekstat IN ('@', 'Y') THEN so_harga ELSE 0 END), 0) as total_omset")
+                    ->selectRaw("COUNT(DISTINCT CASE WHEN COALESCE(so_cekstat, '') = '' THEN so_nocust END) as pending_count")
+                    ->first();
+
+                $totalOmset += (int) ($stats->total_omset ?? 0);
+                $pendingOrCount += (int) ($stats->pending_count ?? 0);
+            } catch (\Throwable $e) {
+                Log::warning("Gagal membaca dashboard PT {$code}: {$e->getMessage()}");
+            }
         }
 
         $banners = Banner::query()

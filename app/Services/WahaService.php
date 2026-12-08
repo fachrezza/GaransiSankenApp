@@ -23,7 +23,7 @@ class WahaService
     /**
      * @return array{sent: bool, error: ?string}
      */
-    public function sendText(string $phone, string $text, bool $withDelay = true): array
+    public function sendText(string $phone, string $text): array
     {
         $baseUrl = rtrim((string) config('services.waha.base_url'), '/');
         $session = config('services.waha.session', 'default');
@@ -35,21 +35,7 @@ class WahaService
         $chatId = $this->normalizeChatId($phone);
 
         try {
-            if ($withDelay && ! app()->runningUnitTests()) {
-                $this->client(3)->post("{$baseUrl}/api/startTyping", [
-                    'session' => $session,
-                    'chatId' => $chatId,
-                ]);
-
-                usleep(random_int(2_000_000, 5_000_000));
-
-                $this->client(3)->post("{$baseUrl}/api/stopTyping", [
-                    'session' => $session,
-                    'chatId' => $chatId,
-                ]);
-            }
-
-            $response = $this->client(10)->post("{$baseUrl}/api/sendText", [
+            $response = $this->client(20)->post("{$baseUrl}/api/sendText", [
                 'session' => $session,
                 'chatId' => $chatId,
                 'text' => $text,

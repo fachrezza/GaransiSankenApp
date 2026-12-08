@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Services\PtDatabaseService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Schema;
 
 class ProductController extends Controller
 {
@@ -27,7 +28,11 @@ class ProductController extends Controller
         $category = $request->query('category');
         $search = $request->query('search');
 
-        $products = $this->ptService->queryUnion($targetPts, function ($db) use ($category, $search) {
+        $products = $this->ptService->queryUnion($targetPts, function ($db, $code, $pt) use ($category, $search) {
+            if (! Schema::connection($pt['connection'])->hasTable('products')) {
+                return collect();
+            }
+
             return $db->table('products')
                 ->when($category && $category !== 'Semua', fn ($q) => $q->where('category', $category))
                 ->when($search, function ($q) use ($search) {

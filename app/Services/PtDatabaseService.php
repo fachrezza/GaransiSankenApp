@@ -5,6 +5,7 @@ namespace App\Services;
 use App\Models\User;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 
 class PtDatabaseService
 {
@@ -72,15 +73,23 @@ class PtDatabaseService
         $results = collect();
 
         foreach ($pts as $code => $pt) {
-            $rows = $queryCallback(DB::connection($pt['connection']), $code, $pt)
-                ->map(function ($row) use ($code, $pt) {
-                    $row->pt_code = $code;
-                    $row->pt_name = $pt['name'];
+            try {
+                $rows = $queryCallback(DB::connection($pt['connection']), $code, $pt)
+                    ->map(function ($row) use ($code, $pt) {
+                        $row->pt_code = $code;
+                        $row->pt_name = $pt['name'];
 
-                    return $row;
-                });
+                        return $row;
+                    });
 
-            $results = $results->concat($rows);
+                $results = $results->concat($rows);
+            } catch (\Throwable $e) {
+                if (count($pts) <= 1) {
+                    throw $e;
+                }
+
+                Log::warning("Gagal query database PT {$code}: {$e->getMessage()}");
+            }
         }
 
         return $results->values();

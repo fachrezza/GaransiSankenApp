@@ -7,6 +7,8 @@ use App\Services\PtDatabaseService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Schema;
 
 class ReportController extends Controller
 {
@@ -29,22 +31,35 @@ class ReportController extends Controller
         $totalOmset = 0;
         $totalStock = 0;
 
-        foreach ($targetPts as $pt) {
-            $db = DB::connection($pt['connection']);
-            $orStats = $db->table('or130a')
-                ->where('so_status', '@')
-                ->where('so_cekstat', 'Y')
-                ->selectRaw('COUNT(*) as count, COALESCE(SUM(so_harga), 0) as total')
-                ->first();
+        foreach ($targetPts as $code => $pt) {
+            try {
+                $db = DB::connection($pt['connection']);
+                $schema = Schema::connection($pt['connection']);
 
-            $approvedOrCount += (int) ($orStats->count ?? 0);
-            $totalOmset += (int) ($orStats->total ?? 0);
-            $totalStock += (int) $db->table('products')->sum('stock');
+                if ($schema->hasTable('or130a')) {
+                    $orStats = $db->table('or130a')
+                        ->where('so_status', '@')
+                        ->whereIn('so_cekstat', ['@', 'Y'])
+                        ->selectRaw('COUNT(*) as count, COALESCE(SUM(so_harga), 0) as total')
+                        ->first();
+
+                    $approvedOrCount += (int) ($orStats->count ?? 0);
+                    $totalOmset += (int) ($orStats->total ?? 0);
+                }
+
+                if ($schema->hasTable('products')) {
+                    $totalStock += (int) $db->table('products')->sum('stock');
+                }
+            } catch (\Throwable $e) {
+                Log::warning("Gagal membaca laporan PT {$code}: {$e->getMessage()}");
+            }
         }
 
         $activities = $this->ptService->queryUnion(
             $targetPts,
-            fn ($db) => $db->table('activity_logs')->orderByDesc('occurred_at')->limit(20)->get()
+            fn ($db, $code, $pt) => Schema::connection($pt['connection'])->hasTable('activity_logs')
+                ? $db->table('activity_logs')->orderByDesc('occurred_at')->limit(20)->get()
+                : collect()
         )->sortByDesc('occurred_at')->values();
 
         return response()->json([
