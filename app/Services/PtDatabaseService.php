@@ -52,12 +52,12 @@ class PtDatabaseService
      *
      * @return array<string, array{code: string, name: string, connection: string, permission: string}>|null
      */
-    public function resolveTargetPts(User $user, ?string $requestedPt): ?array
+    public function resolveTargetPts(User $user, ?string $requestedPt, bool $allowAll = true): ?array
     {
         $allowed = $this->allowedPts($user);
 
         if (! $requestedPt || strtoupper($requestedPt) === 'ALL' || strtoupper($requestedPt) === 'SEMUA') {
-            return $allowed;
+            return $allowAll ? $allowed : null;
         }
 
         $code = strtoupper($requestedPt);

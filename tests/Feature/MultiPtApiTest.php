@@ -335,8 +335,9 @@ class MultiPtApiTest extends TestCase
         $noPhoneUser->roles()->attach($role->id);
 
         $permIak = Permission::create(['name' => 'view-db-iak']);
+        $permApprove = Permission::create(['name' => 'approve-or']);
         $adminRole = Role::create(['name' => 'admin']);
-        $adminRole->permissions()->attach($permIak->id);
+        $adminRole->permissions()->attach([$permIak->id, $permApprove->id]);
 
         $admin = User::factory()->create(['phone' => null, 'is_superadmin' => false]);
         $admin->roles()->attach($adminRole->id);

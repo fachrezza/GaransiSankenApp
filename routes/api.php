@@ -12,8 +12,11 @@ use App\Http\Controllers\Api\UserController;
 use App\Http\Controllers\Api\UserRoleController;
 use Illuminate\Support\Facades\Route;
 
-Route::post('/register', [AuthController::class, 'register']);
-Route::post('/login', [AuthController::class, 'login']);
+Route::post('/register', fn () => response()->json([
+    'success' => false,
+    'message' => 'Registrasi mandiri dinonaktifkan. Hubungi Superadmin.',
+], 403));
+Route::post('/login', [AuthController::class, 'login'])->middleware('throttle:5,1');
 
 Route::middleware('auth:sanctum')->group(function () {
     Route::post('/logout', [AuthController::class, 'logout']);
@@ -23,7 +26,8 @@ Route::middleware('auth:sanctum')->group(function () {
 
     Route::get('/approve-or', [ApproveOrController::class, 'index']);
     Route::get('/approve-or/{pt}/{toko}', [ApproveOrController::class, 'show']);
-    Route::post('/approve-or/{pt}/{toko}/send-detail', [ApproveOrController::class, 'sendDetail']);
+    Route::post('/approve-or/{pt}/{toko}/send-detail', [ApproveOrController::class, 'sendDetail'])
+        ->middleware(['permission:approve-or', 'throttle:3,1']);
     Route::post('/approve-or/{pt}/{toko}/approve', [ApproveOrController::class, 'approve'])
         ->middleware('permission:approve-or');
     Route::post('/approve-or/{pt}/{toko}/reject', [ApproveOrController::class, 'reject'])

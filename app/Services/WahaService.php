@@ -48,11 +48,11 @@ class WahaService
             $error = "HTTP {$response->status()}: ".substr($response->body(), 0, 200);
             Log::warning('WAHA sendText failed', ['chatId' => $chatId, 'error' => $error]);
 
-            return ['sent' => false, 'error' => $error];
+            return ['sent' => false, 'error' => 'Layanan WhatsApp gagal merespons.'];
         } catch (Throwable $e) {
             Log::warning('WAHA sendText exception', ['chatId' => $chatId, 'error' => $e->getMessage()]);
 
-            return ['sent' => false, 'error' => $e->getMessage()];
+            return ['sent' => false, 'error' => 'Gagal menghubungi layanan WhatsApp.'];
         }
     }
 

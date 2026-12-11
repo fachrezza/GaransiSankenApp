@@ -121,7 +121,7 @@ class ApproveOrController extends Controller
 
     public function show(Request $request, string $pt, string $toko): JsonResponse
     {
-        $targetPts = $this->ptService->resolveTargetPts($request->user(), $pt);
+        $targetPts = $this->ptService->resolveTargetPts($request->user(), $pt, false);
 
         if ($targetPts === null || empty($targetPts)) {
             return response()->json([
@@ -141,7 +141,7 @@ class ApproveOrController extends Controller
 
     public function sendDetail(Request $request, string $pt, string $toko): JsonResponse
     {
-        $targetPts = $this->ptService->resolveTargetPts($request->user(), $pt);
+        $targetPts = $this->ptService->resolveTargetPts($request->user(), $pt, false);
 
         if ($targetPts === null || empty($targetPts)) {
             return response()->json([
@@ -197,7 +197,7 @@ class ApproveOrController extends Controller
             $results[] = [
                 'user_id' => $recipient->id,
                 'name' => $recipient->name,
-                'phone' => $recipient->phone,
+                'phone' => $this->maskPhone((string) $recipient->phone),
                 'sent' => $result['sent'],
                 'error' => $result['error'],
             ];
@@ -458,9 +458,23 @@ class ApproveOrController extends Controller
         return "waha_sent_detail_flag:{$ptCode}:{$toko}";
     }
 
+    private function maskPhone(string $phone): string
+    {
+        $trimmed = trim($phone);
+        $len = strlen($trimmed);
+        if ($len <= 4) {
+            return str_repeat('*', $len);
+        }
+        if ($len <= 8) {
+            return substr($trimmed, 0, 2).str_repeat('*', $len - 4).substr($trimmed, -2);
+        }
+
+        return substr($trimmed, 0, 4).'****'.substr($trimmed, -4);
+    }
+
     public function approve(Request $request, string $pt, string $toko): JsonResponse
     {
-        $targetPts = $this->ptService->resolveTargetPts($request->user(), $pt);
+        $targetPts = $this->ptService->resolveTargetPts($request->user(), $pt, false);
 
         if ($targetPts === null || empty($targetPts)) {
             return response()->json([
@@ -607,9 +621,17 @@ class ApproveOrController extends Controller
                 $db->rollBack();
             }
 
+            Log::error('Gagal memproses approval OR', [
+                'pt' => $entity['code'],
+                'toko' => $toko,
+                'error' => $e->getMessage(),
+            ]);
+
             return response()->json([
                 'success' => false,
-                'message' => 'Gagal memproses approval OR: '.$e->getMessage(),
+                'message' => config('app.debug')
+                    ? 'Gagal memproses approval OR: '.$e->getMessage()
+                    : 'Gagal memproses approval OR.',
             ], 500);
         }
 
@@ -638,7 +660,7 @@ class ApproveOrController extends Controller
 
     private function updateStatus(Request $request, string $pt, string $toko, string $cekStat): JsonResponse
     {
-        $targetPts = $this->ptService->resolveTargetPts($request->user(), $pt);
+        $targetPts = $this->ptService->resolveTargetPts($request->user(), $pt, false);
 
         if ($targetPts === null || empty($targetPts)) {
             return response()->json([

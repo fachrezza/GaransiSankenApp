@@ -39,8 +39,9 @@ class UserController extends Controller
             'email' => $validated['email'],
             'phone' => $validated['phone'] ?? null,
             'password' => Hash::make($validated['password']),
-            'is_superadmin' => $validated['is_superadmin'] ?? false,
         ]);
+        $user->is_superadmin = (bool) ($validated['is_superadmin'] ?? false);
+        $user->save();
 
         if (isset($validated['roles'])) {
             $user->roles()->sync($validated['roles']);
@@ -67,9 +68,12 @@ class UserController extends Controller
             'roles.*' => ['integer', 'exists:roles,id'],
         ]);
 
-        $updates = collect($validated)->only(['name', 'email', 'phone', 'is_superadmin'])->all();
+        $updates = collect($validated)->only(['name', 'email', 'phone'])->all();
         if (! empty($validated['password'])) {
             $updates['password'] = Hash::make($validated['password']);
+        }
+        if (array_key_exists('is_superadmin', $validated)) {
+            $user->is_superadmin = (bool) $validated['is_superadmin'];
         }
 
         $user->update($updates);
